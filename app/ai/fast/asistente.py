@@ -1,5 +1,6 @@
 """IA rápida: petición (+ imágenes/JSON adjuntos) → programa de piezas (lo escribe el modelo) → JSON del objeto."""
 import json
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -7,7 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from app.ai.assistant import vision
-from app.ai.fast import catalogo, imagen3d, programa, registro
+from app.ai.fast import catalogo, hoja, imagen3d, libre, programa, registro
 from app.ai.fast.colores import bases_in
 from app.ai.fast.modelo import FastModel
 from app.ai.fast.texto import UNK, prepare
@@ -87,7 +88,30 @@ class Asistente:
         Asistente._named = set(best[2].split())
         return best[1]
 
-    def pedir(self, text, spec, adjuntos=(), **_) -> Resultado:
+    NEURONAL = {"banda", "boton", "cuerda", "cadena", "triskel", "pinchos", "pocion", "revivir", "adorno", "starter", "pokeball"}   # lo que el modelo ya sabe hacer con sus piezas
+
+    @staticmethod
+    def _libre(text, base, modo, ctx, known, images):
+        """¿Lo hace el motor de objetos libres? Sí si el objeto actual ya es libre, o si el texto nombra algo que el modelo no conoce y hay con qué montarlo."""
+        if images or known:
+            return False
+        info = libre.analiza(text)
+        if libre.es_libre(base):
+            return bool(info["recetas"] or info["formas"] or info["editar"] or any(w in info["tokens"] for w in ("mas", "menos", "doble", "mitad", "triple", "quita", "sin")) or
+                        any(libre.color_hex_de(w) for w in info["tokens"]))
+        if "vacio" not in ctx or any(w in Asistente.NEURONAL for w in info["tokens"]):
+            return False
+        solo_esfera = not info["recetas"] and set(info["formas"]) <= {"esfera"}
+        return bool(info["recetas"] or (info["formas"] and not solo_esfera))
+
+    def _resultado_libre(self, text, base, modo, ctx, avisos, adjuntos, t0, hexes=()):
+        new, log = libre.pedir(text, base, modo, hexes)
+        dt = time.perf_counter() - t0
+        names = [Path(a).name for a in adjuntos]
+        id_ = registro.peticion(text, ctx, ["libre"], True, "", 1.0, log, avisos, names, dt * 1000, {"hex": list(hexes), "medidas_m": []})
+        return Resultado(new, log, avisos=avisos, salida="libre", segundos=dt, id=id_)
+
+    def pedir(self, text, spec, adjuntos=(), modo="juego", **_) -> Resultado:
         t0 = time.perf_counter()
         avisos, colors, base, images = [], [], spec, []
         for path in adjuntos:
@@ -97,13 +121,19 @@ class Asistente:
             elif ext == ".json":
                 try:
                     data = json.loads(Path(path).read_text(encoding="utf-8"))
-                    if isinstance(data, dict) and data.get("formato") == FORMAT:
-                        base = data
-                        avisos.append(f"Tomo {Path(path).name} como objeto de partida.")
-                    else:
-                        avisos.append(f"{Path(path).name} no es un objeto de JanusApp (falta «formato»: «{FORMAT}»).")
                 except Exception:
                     avisos.append(f"{Path(path).name} no es un JSON válido.")
+                    continue
+                try:                                      # objeto de JanusApp, o un JSON con las vistas (capas, puntos o imágenes) / una hoja con todas
+                    obj, rutas, notas = hoja.desde_json(data, Path(tempfile.mkdtemp(prefix="janus_json_")))
+                except SpecError as e:
+                    avisos.append(f"{Path(path).name}: {e}")
+                    continue
+                avisos += [f"{Path(path).name}: {n}" for n in notas]
+                if obj is not None:
+                    base = obj
+                    avisos.append(f"Tomo {Path(path).name} como objeto de partida.")
+                images += rutas
             else:
                 avisos.append(f"No sé leer {Path(path).name}: adjunta imágenes (PNG, JPG, SVG…) o un JSON de objeto.")
         models = [p for p in images if Path(p).suffix.lower() in imagen3d.malla3d.MODEL_EXT]
@@ -131,7 +161,18 @@ class Asistente:
             words = [w if (w not in Asistente._named or (w in self.model.vocab.stoi and not bases_in([w]))) else UNK for w in words]   # un color que forma parte del nombre («bolsa marron») tampoco cuenta como color
         if known:
             ctx.append("ref")                           # el texto nombra un objeto registrado en el catálogo (tabla referencias)
+        if self._libre(text, base, modo, ctx, known, images):       # lo que el modelo no conoce: se monta con piezas básicas
+            try:
+                return self._resultado_libre(text, base, modo, ctx, avisos, adjuntos, t0, hexes)
+            except SpecError:
+                if libre.es_libre(base):
+                    raise
         prog = self.model.generate(ctx, words)
+        if "pedir_imagenes" in prog and not images and not known:   # nombre desconocido y sin imágenes: forma genérica con las medidas y colores pedidos
+            try:
+                return self._resultado_libre(text, base, modo, ctx, avisos, adjuntos, t0, hexes)
+            except SpecError:
+                pass
         vocab = self.model.vocab
         said = bases_in(w if w.startswith("<") else vocab.itos[vocab.word(w)] for w in words)
         names = [Path(a).name for a in adjuntos]

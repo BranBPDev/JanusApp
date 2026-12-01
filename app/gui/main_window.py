@@ -6,14 +6,17 @@ from PySide6.QtWidgets import (
 )
 
 from app.gui.home_page import HomePage
+from app.gui.print_page import PrintPage
 from app.gui.shape_page import ShapePage
+from app.shape.storage.project import project_tipo
 from app.utils.paths_util import APP_NAME, LOGO_PNG
 from app.utils.update_util import get_local_info
 
 # (clave, texto) de cada sección. Las futuras secciones se añaden aquí y en PAGES.
 SECTIONS = [
     ("home", "Inicio"),
-    ("shape", "Crear con IA"),
+    ("shape", "Videojuegos 3D"),
+    ("print", "Impresión 3D"),
 ]
 
 
@@ -58,13 +61,14 @@ class MainWindow(QMainWindow):
             button.setCursor(Qt.PointingHandCursor)
             self.nav.addButton(button, index)
             side.addWidget(button)
-            page = HomePage(info) if key == "home" else ShapePage()
+            page = HomePage(info) if key == "home" else PrintPage() if key == "print" else ShapePage()
             self.pages[key] = page
             self.stack.addWidget(page)
         self.nav.idClicked.connect(self._show_section)
         self.nav.button(0).setChecked(True)
         self.pages["home"].edit_requested.connect(self._edit_project)
         self.pages["shape"].saved.connect(self.pages["home"].refresh)
+        self.pages["print"].saved.connect(self.pages["home"].refresh)
 
         side.addStretch()
         side.addWidget(QLabel(f"v{info.get('version', '?')}", objectName="Muted"))
@@ -76,6 +80,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e):
         self.pages["shape"].shutdown()
+        self.pages["print"].shutdown()
         super().closeEvent(e)
 
     def _show_section(self, index: int):
@@ -84,9 +89,10 @@ class MainWindow(QMainWindow):
             self.pages["home"].refresh()
 
     def _edit_project(self, name: str):
-        """Abre un proyecto existente en la pestaña Forma para cambiar sus vistas y volver a generarlo."""
-        self.pages["shape"].load_project(name)
-        self.nav.button([k for k, _ in SECTIONS].index("shape")).click()
+        """Abre un proyecto existente en su pestaña (Videojuegos 3D o Impresión 3D según el tipo) para cambiarlo y volver a generarlo."""
+        key = "print" if project_tipo(name) == "impresion" else "shape"
+        self.pages[key].load_project(name)
+        self.nav.button([k for k, _ in SECTIONS].index(key)).click()
 
     def notify(self, message: str, msec: int = 8000):
         self.statusBar().showMessage(message, msec)

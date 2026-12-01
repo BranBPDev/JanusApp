@@ -49,9 +49,9 @@ class ShapeWorker(_JsonWorker):
     finished_ok = Signal(object, str)   # ShapeResult, carpeta del proyecto
     action = "generando la forma"
 
-    def __init__(self, name: str, spec_text: str, blueprint=None):
+    def __init__(self, name: str, spec_text: str, blueprint=None, tipo: str = "juego"):
         super().__init__()
-        self.name, self.spec_text, self.blueprint = name, spec_text, blueprint
+        self.name, self.spec_text, self.blueprint, self.tipo = name, spec_text, blueprint, tipo
 
     def work(self):
         bp = self.blueprint
@@ -60,7 +60,24 @@ class ShapeWorker(_JsonWorker):
             bp = build_blueprint(load_spec(self.spec_text))
         result = generate_shape(bp, lambda f, m: self.progress.emit(0.04 + 0.9 * f, m))
         self.progress.emit(0.95, "Guardando proyecto...")
-        root = save_shape(self.name, result, self.spec_text)
+        root = save_shape(self.name, result, self.spec_text, self.tipo)
         log.info(f"Forma generada en {root}: {result.info}")
         self.progress.emit(1.0, "Completado")
         self.finished_ok.emit(result, str(root))
+
+
+class TaskWorker(QThread):
+    """Ejecuta una función pesada (comprobar, unir, dividir…) fuera del hilo de la interfaz y devuelve su resultado."""
+    done = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, fn):
+        super().__init__()
+        self.fn = fn
+
+    def run(self):
+        try:
+            self.done.emit(self.fn())
+        except Exception as e:
+            log.error(f"Error en la tarea: {e}", exc_info=True)
+            self.failed.emit(str(e))

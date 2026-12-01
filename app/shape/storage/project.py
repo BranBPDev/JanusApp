@@ -33,7 +33,7 @@ def _read_manifest(root: Path) -> dict:
         return {}
 
 
-def save_shape(name: str, result: ShapeResult, source_text: str = None) -> Path:
+def save_shape(name: str, result: ShapeResult, source_text: str = None, tipo: str = "juego") -> Path:
     """Guarda el JSON de origen, un GLB por LOD, el OBJ/MTL/textura del LOD0 y manifest.json (conserva las demás fases).
     Las esferas/elipsoides también se exportan como GLB ya cortado."""
     root = project_dir(name)
@@ -64,6 +64,7 @@ def save_shape(name: str, result: ShapeResult, source_text: str = None) -> Path:
     phases = manifest.get("phases", {})
     manifest.update({
         "name": name,
+        "tipo": tipo,
         "updated": datetime.now().isoformat(timespec="seconds"),
         "source": SOURCE if source_text is not None else manifest.get("source"),
         "annotations": result.marks,
@@ -86,6 +87,7 @@ class ProjectInfo:
     triangles: int = 0
     openable: bool = False
     separable: bool = False
+    tipo: str = "juego"          # «juego» (modelo para videojuego) o «impresion» (modelo para impresora 3D)
 
 
 def list_projects() -> list:
@@ -101,8 +103,13 @@ def list_projects() -> list:
             found.append(ProjectInfo(
                 name=manifest.get("name") or root.name, root=root, updated=manifest.get("updated", ""),
                 triangles=int(tri[0]) if isinstance(tri, list) else int(tri),
-                openable=bool(shape.get("openable")), separable=bool(shape.get("separable"))))
+                openable=bool(shape.get("openable")), separable=bool(shape.get("separable")), tipo=manifest.get("tipo") or "juego"))
     return sorted(found, key=lambda p: p.updated, reverse=True)
+
+
+def project_tipo(name: str) -> str:
+    """«juego» o «impresion» (los proyectos anteriores a la pestaña de impresión son de juego)."""
+    return _read_manifest(project_dir(name)).get("tipo") or "juego"
 
 
 def load_project_source(name: str):

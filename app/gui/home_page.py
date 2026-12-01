@@ -31,7 +31,7 @@ class HomePage(QWidget):
 
     def __init__(self, info: dict):
         super().__init__()
-        lay = page_layout(self, "Bienvenido a Janus", "Conversión de un JSON (medidas, texturas, marcas y esqueleto) en modelos 3D optimizados.")
+        lay = page_layout(self, "Bienvenido a Janus", "Modelos 3D para videojuegos y piezas para impresión 3D, creados con la IA integrada.")
         lay.addSpacing(14)
         row = QHBoxLayout()
         row.setSpacing(16)
@@ -42,7 +42,7 @@ class HomePage(QWidget):
 
         lay.addSpacing(18)
         lay.addWidget(QLabel("Proyectos", objectName="Title"))
-        self.empty = QLabel("Aún no hay proyectos. Genera uno en la pestaña Forma.", objectName="Muted")
+        self.empty = QLabel("Aún no hay proyectos. Genera uno en Videojuegos 3D o en Impresión 3D.", objectName="Muted")
         lay.addWidget(self.empty)
 
         # Una sola lista que se rellena sola con los datos de los proyectos guardados; ocupa lo que ocupe su contenido.
@@ -78,7 +78,8 @@ class HomePage(QWidget):
         text.setSpacing(2)
         text.addWidget(QLabel(info.name, objectName="Brand"))
         opens = " · se abre" if info.openable else " · se parte en dos objetos" if info.separable else ""
-        text.addWidget(QLabel(f"{info.triangles:,} triángulos{opens} · {_date(info.updated)}", objectName="Muted"))
+        tipo = "Impresión 3D" if info.tipo == "impresion" else "Videojuego"
+        text.addWidget(QLabel(f"{tipo} · {info.triangles:,} triángulos{opens} · {_date(info.updated)}", objectName="Muted"))
         h.addLayout(text, 1)
 
         edit = icon_button("edit", "#8A90A6", "IconEdit", "Abrir el JSON y volver a generar", size=30)

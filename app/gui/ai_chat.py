@@ -22,6 +22,11 @@ SUGGESTIONS = (
     ("Esfera con banda y botón", "Hazme una esfera con banda y botón, arriba roja y abajo blanca, con la banda negra"),
     ("Banda → cuerda y triskel", "Cambia la banda por una cuerda roja y añade un triskel arriba"),
 )
+SUGERENCIAS_IMPRESION = (
+    ("Taza de 9 cm", "Hazme una taza de 9 cm de alto"),
+    ("Soporte", "Hazme un soporte para el móvil"),
+    ("Engranaje de 40 mm", "Hazme un engranaje de 40 mm"),
+)
 
 
 class _Input(QPlainTextEdit):
@@ -51,8 +56,9 @@ class ChatPanel(QFrame):
     generate_requested = Signal()
     new_requested = Signal()
 
-    def __init__(self, current_spec):
+    def __init__(self, current_spec, modo="juego"):
         super().__init__(objectName="Card")
+        self.modo = modo                     # «juego» o «impresion»: la IA monta los objetos para uno u otro destino
         self.current_spec = current_spec     # función: () -> dict del JSON actual o {}
         self.assistant = None
         self.undo, self.attachments, self.undo_ids = [], [], []
@@ -91,7 +97,7 @@ class ChatPanel(QFrame):
         chips = QVBoxLayout(self.chips)
         chips.setContentsMargins(0, 0, 0, 0)
         chips.setSpacing(4)
-        for text, prompt in SUGGESTIONS:
+        for text, prompt in (SUGERENCIAS_IMPRESION if modo == "impresion" else SUGGESTIONS):
             b = QPushButton(text, objectName="Chip")
             b.clicked.connect(lambda _=False, p=prompt: self._suggest(p))
             chips.addWidget(b)
@@ -127,7 +133,7 @@ class ChatPanel(QFrame):
         row.addWidget(self.send_btn)
         lay.addLayout(row)
 
-        self.say_ai("Hola. Dime qué objeto quieres o qué cambiar del actual; puedes adjuntar imágenes de referencia.")
+        self.say_ai("Hola. Dime qué pieza quieres imprimir (con medidas en mm si quieres) o qué cambiar de la actual; puedes adjuntar imágenes, una hoja con varias vistas o un JSON." if modo == "impresion" else "Hola. Dime qué objeto quieres o qué cambiar del actual; puedes adjuntar imágenes de referencia.")
         self._sync()
 
     # ---------- mensajes ----------
@@ -184,7 +190,7 @@ class ChatPanel(QFrame):
         pic.setPixmap(pixmap)
         lay.addWidget(pic)
         row = QHBoxLayout()
-        gen = QPushButton("Generar modelo 3D", objectName="Primary")
+        gen = QPushButton("Crear modelo para imprimir" if self.modo == "impresion" else "Generar modelo 3D", objectName="Primary")
         gen.setEnabled(can_generate)
         gen.clicked.connect(self.generate_requested.emit)
         row.addWidget(gen, 1)
@@ -267,7 +273,7 @@ class ChatPanel(QFrame):
             return
         previous = self.current_spec()
         try:
-            r = self.assistant.pedir(text, previous, files)
+            r = self.assistant.pedir(text, previous, files, modo=self.modo)
         except SpecError as e:
             self.say_error(str(e))
             return
@@ -314,7 +320,7 @@ class ChatPanel(QFrame):
         self.set_status("")
         self.set_progress(None)
         self.chips.setVisible(True)
-        self.say_ai("Chat nuevo. ¿Qué objeto quieres crear?")
+        self.say_ai("Chat nuevo. ¿Qué pieza quieres imprimir?" if self.modo == "impresion" else "Chat nuevo. ¿Qué objeto quieres crear?")
         self.chips.setVisible(True)
         self._sync()
 
