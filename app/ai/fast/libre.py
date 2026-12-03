@@ -434,6 +434,8 @@ def color_hex_de(palabra):
 
 
 def es_libre(spec) -> bool:
+    if spec and isinstance(spec.get("construccion"), dict):
+        return True
     return bool(spec) and isinstance(spec.get("libre"), dict) and bool(spec["libre"].get("objetos"))
 
 
@@ -470,6 +472,11 @@ def _factor_pedido(tokens):
 
 def pedir(texto, spec, modo="juego", hexes=()):
     """(spec nuevo, cambios) del texto. Objeto nuevo, o cambio de uno libre ya hecho (color, tamaño, partes, añadir, quitar)."""
+    from app.ai.fast import construir
+    if construir.entiende(texto, spec):
+        out = construir.pedir(texto, spec, modo)
+        if out:
+            return out
     info = analiza(texto)
     tokens = info["tokens"]
     nuevo = info["crear"] and (info["recetas"] or info["formas"] or not es_libre(spec))

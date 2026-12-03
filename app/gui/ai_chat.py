@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 
 from app.ai.fast import registro
 from app.ai.fast.asistente import Asistente
+from app.managers.shape_manager import TaskWorker
 from app.shape.spec.schema import SpecError
 from app.utils.logger_util import get_logger
 from app.utils.paths_util import FAST_MODEL
@@ -58,6 +59,7 @@ class ChatPanel(QFrame):
 
     def __init__(self, current_spec, modo="juego"):
         super().__init__(objectName="Card")
+        self.thinking = None                 # hilo de la IA (puede tardar si busca en internet)
         self.modo = modo                     # «juego» o «impresion»: la IA monta los objetos para uno u otro destino
         self.current_spec = current_spec     # función: () -> dict del JSON actual o {}
         self.assistant = None
@@ -271,16 +273,25 @@ class ChatPanel(QFrame):
         self._sync()
         if self.assistant is None:
             return
+        if self.thinking is not None and self.thinking.isRunning():
+            return
         previous = self.current_spec()
-        try:
-            r = self.assistant.pedir(text, previous, files, modo=self.modo)
-        except SpecError as e:
-            self.say_error(str(e))
-            return
-        except Exception as e:
-            log.error(f"Error de la IA: {e}", exc_info=True)
-            self.say_error(f"Error de la IA: {e}")
-            return
+        self.set_status("Pensando… (si no conozco el objeto lo busco en internet)")
+        self.send_btn.setEnabled(False)
+        modo = self.modo
+        self.thinking = TaskWorker(lambda: self.assistant.pedir(text, previous, files, modo=modo))
+        self.thinking.done.connect(lambda r: self._answered(r, previous))
+        self.thinking.failed.connect(self._answer_failed)
+        self.thinking.start()
+
+    def _answer_failed(self, message):
+        self.send_btn.setEnabled(True)
+        self.set_status("")
+        self.say_error(message)
+
+    def _answered(self, r, previous):
+        self.send_btn.setEnabled(True)
+        self.set_status("")
         if previous:
             self.undo.append(previous)
             del self.undo[:-MAX_UNDO]

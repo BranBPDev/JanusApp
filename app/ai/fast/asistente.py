@@ -8,7 +8,8 @@ from pathlib import Path
 import numpy as np
 
 from app.ai.assistant import vision
-from app.ai.fast import catalogo, hoja, imagen3d, libre, programa, registro
+from app.shape.impresion import experto
+from app.ai.fast import catalogo, construir, criaturas, hoja, imagen3d, libre, programa, registro, web
 from app.ai.fast.colores import bases_in
 from app.ai.fast.modelo import FastModel
 from app.ai.fast.texto import UNK, prepare
@@ -95,6 +96,8 @@ class Asistente:
         """¿Lo hace el motor de objetos libres? Sí si el objeto actual ya es libre, o si el texto nombra algo que el modelo no conoce y hay con qué montarlo."""
         if images or known:
             return False
+        if construir.entiende(text, base):                      # descripción por partes («esfera con banda y botón»): la construye por anclajes
+            return True
         info = libre.analiza(text)
         if libre.es_libre(base):
             return bool(info["recetas"] or info["formas"] or info["editar"] or any(w in info["tokens"] for w in ("mas", "menos", "doble", "mitad", "triple", "quita", "sin")) or
@@ -104,6 +107,26 @@ class Asistente:
         solo_esfera = not info["recetas"] and set(info["formas"]) <= {"esfera"}
         return bool(info["recetas"] or (info["formas"] and not solo_esfera))
 
+    def _resultado_web(self, text, modo, ctx, avisos, adjuntos, t0):
+        """Lo que el modelo no conoce se busca en internet (PokeAPI, Wikipedia): medidas, color, forma del cuerpo… y se monta con esqueleto. None si no hay datos."""
+        ref = web.referencia(text)
+        if not ref:
+            return None
+        cambios = [f"referencia encontrada: {ref['nombre']} ({'PokeAPI' if ref['fuente'] == 'pokeapi' else 'Wikipedia'})"]
+        if ref.get("altura_m"):
+            cambios.append(f"medida de referencia: {ref['altura_m']:.2f} m" + (f", {ref['peso_kg']:.1f} kg" if ref.get("peso_kg") else ""))
+        if ref["tipo"] != "criatura" or not ref.get("altura_m") and not ref.get("forma"):
+            avisos = list(avisos) + [f"He encontrado «{ref['nombre']}» pero no sé de qué forma es su cuerpo; dime sus partes o adjunta imágenes."]
+            return None
+        spec = criaturas.crear(ref)
+        cambios.append(f"cuerpo tipo «{ref.get('forma')}» con esqueleto de {len(spec['malla']['esqueleto']['huesos'])} huesos (columna, cuello, cabeza, cola y patas)")
+        if ref.get("tipos"):
+            cambios.append("rasgos del tipo: " + ", ".join(ref["tipos"]))
+        dt = time.perf_counter() - t0
+        names = [Path(a).name for a in adjuntos]
+        id_ = registro.peticion(text, ctx, ["web"], True, "", 1.0, cambios, avisos, names, dt * 1000, {"hex": [], "medidas_m": []})
+        return Resultado(spec, cambios, avisos=list(avisos) + ["Fuentes: " + ", ".join(ref.get("fuentes", []))], salida="web", segundos=dt, id=id_)
+
     def _resultado_libre(self, text, base, modo, ctx, avisos, adjuntos, t0, hexes=()):
         new, log = libre.pedir(text, base, modo, hexes)
         dt = time.perf_counter() - t0
@@ -112,6 +135,23 @@ class Asistente:
         return Resultado(new, log, avisos=avisos, salida="libre", segundos=dt, id=id_)
 
     def pedir(self, text, spec, adjuntos=(), modo="juego", **_) -> Resultado:
+        """Igual que `_pedir`; en modo impresión además recuerda cómo se quiere imprimir (flexible, hueca, exterior, impresora…) en «impresion» del JSON,
+        y un mensaje que solo cambia eso («hazla flexible») no toca la forma."""
+        if modo != "impresion":
+            return self._pedir(text, spec, adjuntos, modo)
+        previa = (spec or {}).get("impresion")
+        it = experto.intencion(text, previa)
+        if spec and not adjuntos and experto.es_solo_ajuste(text):
+            t0 = time.perf_counter()
+            nuevo = dict(spec)
+            nuevo["impresion"] = it
+            cam = [f"preparación para imprimir: {', '.join(it['rasgos']) or 'normal'}" + (f", material {it['material'].upper()}" if it["material"] else "") + (f", cama {it['cama'][0]}×{it['cama'][1]}×{it['cama'][2]} mm" if it["cama"] else "")]
+            return Resultado(nuevo, cam, salida="impresion", segundos=time.perf_counter() - t0, id=registro.peticion(text, programa.state(spec), ["impresion"], True, "", 1.0, cam, [], [], 0.0, {"hex": [], "medidas_m": []}))
+        r = self._pedir(text, spec, adjuntos, modo)
+        r.spec["impresion"] = it
+        return r
+
+    def _pedir(self, text, spec, adjuntos=(), modo="juego") -> Resultado:
         t0 = time.perf_counter()
         avisos, colors, base, images = [], [], spec, []
         for path in adjuntos:
@@ -168,7 +208,13 @@ class Asistente:
                 if libre.es_libre(base):
                     raise
         prog = self.model.generate(ctx, words)
-        if "pedir_imagenes" in prog and not images and not known:   # nombre desconocido y sin imágenes: forma genérica con las medidas y colores pedidos
+        if "pedir_imagenes" in prog and not images and not known:   # nombre desconocido y sin imágenes: primero se busca en internet, luego forma genérica
+            try:
+                out = self._resultado_web(text, modo, ctx, avisos, adjuntos, t0)
+            except Exception:
+                out = None
+            if out is not None:
+                return out
             try:
                 return self._resultado_libre(text, base, modo, ctx, avisos, adjuntos, t0, hexes)
             except SpecError:

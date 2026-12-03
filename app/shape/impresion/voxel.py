@@ -289,3 +289,54 @@ def dividir(V, F, fraccion=0.5, espigas=True, cell=None):
         Vp, Fp = a_malla(g, lo, cell)
         out.append((Vp, Fp, nombre))
     return out, nota
+
+
+def procesar(V, F, cell=None, juntar=1.0, pared=None, vaciar=None, drenaje=False, plano=None, base=None, margen=3.0):
+    """Todo el repaso de una pieza en una sola pasada (una voxelización y un solo remallado, que es lo que mejor conserva la forma):
+    funde cuerpos (cierre de `juntar` mm), engrosa lo más fino que `pared` mm, vacía dejando paredes de `vaciar` mm (con agujero de drenaje si
+    `drenaje`), corta una cara plana (`plano` mm) o añade una placa de `base` mm. Devuelve (V, F, lista de lo que hizo)."""
+    cell = cell or celda_para(V)
+    hecho = []
+    nz = int(math.ceil((base or 0) / cell)) + 1
+    grid, lo = voxelizar(V, F, cell, margen=int(math.ceil(juntar / cell)) + 4, extra_abajo=nz + 1 if base else 0)
+    if juntar and juntar > 0:
+        r = juntar / cell
+        grid = erosion(dilatacion(grid, r), r)
+    if pared:
+        r = max(1.0, pared / 2.0 / cell)
+        fino = delgado(grid, r)
+        if fino.sum() > 0.001 * max(grid.sum(), 1):
+            grid |= dilatacion(fino, r)
+            hecho.append(f"engrosadas las partes más finas de {pared:.1f} mm")
+    if plano:
+        zmin = int(np.nonzero(grid.any(axis=(0, 1)))[0].min())
+        grid[:, :, :zmin + max(1, int(round(plano / cell)))] = False
+        hecho.append("cara plana de apoyo")
+    if base:
+        ox, oy = grid.any(axis=(1, 2)), grid.any(axis=(0, 2))
+        xs, ys = np.nonzero(ox)[0], np.nonzero(oy)[0]
+        m = int(round(margen / cell))
+        x0, x1, y0, y1 = max(xs.min() - m, 1), min(xs.max() + m, grid.shape[0] - 2), max(ys.min() - m, 1), min(ys.max() + m, grid.shape[1] - 2)
+        zmin = int(np.nonzero(grid.any(axis=(0, 1)))[0].min())
+        z0 = max(zmin - (nz - 1), 1)
+        grid[x0:x1 + 1, y0:y1 + 1, z0:zmin + 1] = True
+        hecho.append(f"base de {base:.1f} mm")
+    if vaciar:
+        w = max(1.0, vaciar / cell)
+        inner = erosion(grid, w)
+        if inner.sum() > 0:
+            zs = np.nonzero(inner.any(axis=(0, 1)))[0]
+            hueco = inner.copy()
+            if drenaje:
+                xy = np.argwhere(inner[:, :, zs.min() + 1])
+                if len(xy):
+                    cx, cy = xy.mean(0)
+                    rr = max(1.0, 2.0 / cell)
+                    X, Y = np.ogrid[:grid.shape[0], :grid.shape[1]]
+                    disco = (X - cx) ** 2 + (Y - cy) ** 2 <= rr * rr
+                    hueco[:, :, :zs.min()] |= disco[:, :, None] & grid[:, :, :zs.min()]
+                    hecho.append("agujero de drenaje de 4 mm")
+            grid &= ~hueco
+            hecho.append(f"vaciada con paredes de {vaciar:.1f} mm")
+    Vn, Fn = a_malla(grid, lo, cell)
+    return Vn, Fn, hecho
