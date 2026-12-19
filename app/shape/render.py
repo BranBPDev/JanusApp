@@ -22,6 +22,7 @@ class Scene:
         self.parts = model.parts
         self.by_name = {p.name: p for p in self.parts}
         self.faces = np.concatenate([p.faces + off for p, off in zip(self.parts, self._offsets())])
+        self.closed = all(self._is_closed(p.vertices, p.faces) for p in self.parts)      # malla cerrada y orientada hacia fuera: las caras traseras nunca se ven
         self.tex = self._reduced(model.texture)
         self.base_color = self._face_colors()
         self.face_alpha = self._face_alphas()
@@ -31,6 +32,23 @@ class Scene:
         all_v = np.concatenate([self.posed(t, pose)[0] for t in (0.0, 1.0) for pose in poses])  # encuadre válido cerrado, abierto y en cada animación
         self.center = (all_v.min(axis=0) + all_v.max(axis=0)) / 2
         self.radius = float(np.linalg.norm(all_v - self.center, axis=1).max()) or 1.0
+
+    @staticmethod
+    def _is_closed(V, F):
+        """True si cada arista tiene su inversa (malla cerrada y coherente) y el volumen con signo es positivo (caras hacia fuera)."""
+        F0 = F = np.asarray(F, np.int64)
+        if len(F) == 0:
+            return False
+        _, weld = np.unique(np.round(np.asarray(V, np.float64) * 1e6).astype(np.int64), axis=0, return_inverse=True)      # vértices duplicados en costuras de color/UV
+        F = weld.reshape(-1)[F]
+        n = int(F.max()) + 1
+        a = np.concatenate([F[:, 0], F[:, 1], F[:, 2]])
+        b = np.concatenate([F[:, 1], F[:, 2], F[:, 0]])
+        fwd, bwd = np.sort(a * n + b), np.sort(b * n + a)
+        if not (np.isin(fwd, bwd).all() and np.isin(bwd, fwd).all()):
+            return False
+        v = np.asarray(V, np.float64)
+        return float(np.einsum("ij,ij->", v[F0[:, 0]], np.cross(v[F0[:, 1]], v[F0[:, 2]]))) > 0
 
     @staticmethod
     def _reduced(tex, side=1024):
@@ -160,7 +178,7 @@ class Scene:
         geo = (P[:, 1, 0] - P[:, 0, 0]) * (P[:, 2, 1] - P[:, 0, 1]) - (P[:, 2, 0] - P[:, 0, 0]) * (P[:, 1, 1] - P[:, 0, 1])
         back = geo > 0                                                     # eje y de pantalla hacia abajo: horario en pantalla = cara trasera
         Nf = np.where(back[:, None, None], -Nf, Nf)                        # caras opacas por las dos caras: la normal mira siempre a la cámara
-        opaque = np.nonzero(self.face_alpha >= 0.999)[0]
+        opaque = np.nonzero((self.face_alpha >= 0.999) & ~back)[0] if self.closed else np.nonzero(self.face_alpha >= 0.999)[0]
         glass = np.nonzero((self.face_alpha < 0.999) & ~back)[0]
         color = np.zeros((W * H, 3))
         cover = np.zeros(W * H)

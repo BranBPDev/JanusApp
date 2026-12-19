@@ -86,7 +86,7 @@ class MeshViewer(QWidget):
     a lo que tarde el equipo, hasta la completa) y otro que, al parar, la repite con suavizado de bordes y se cancela si te mueves."""
 
     _done = Signal(object, object)
-    FRAME = 0.09               # segundos que debe tardar como mucho un fotograma mientras se mueve
+    FRAME = 0.12               # segundos que debe tardar como mucho un fotograma mientras se mueve
 
     def __init__(self):
         super().__init__()
@@ -190,7 +190,7 @@ class MeshViewer(QWidget):
 
     def _draft_scale(self):
         """Resolución del fotograma rápido: la completa si el equipo la dibuja en FRAME segundos; si no, la que quepa."""
-        return 1.0 if self._cost <= self.FRAME else max(0.35, (self.FRAME / self._cost) ** 0.5)
+        return 1.0 if self._cost <= self.FRAME else max(0.5, (self.FRAME / self._cost) ** 0.5)
 
     def paintEvent(self, _):
         p = QPainter(self)
