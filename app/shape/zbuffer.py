@@ -41,6 +41,7 @@ def fragments(P, Z, width, height):
     za, zb = a0 * (z0 - z2) + a1 * (z1 - z2), b0 * (z0 - z2) + b1 * (z1 - z2)
     zc = c0 * (z0 - z2) + c1 * (z1 - z2) + z2
     coef = (a0, b0, c0, a1, b1, c1, za, zb, zc)
+    f32 = np.float32
     i = 0
     while i < len(ok):
         j = min(len(ok), i + 8192)
@@ -50,20 +51,23 @@ def fragments(P, Z, width, height):
                 break
             j = i + max(1, (j - i) // 2)
         t = ok[i:j]
-        gxp = (x0[t][:, None] + np.arange(mw)[None, :] + 0.5)               # (n, mw) centros de píxel
-        gyp = (y0[t][:, None] + np.arange(mh)[None, :] + 0.5)               # (n, mh)
-        A0, B0, C0, A1, B1, C1, ZA, ZB, ZC = (c[t][:, None] for c in coef)
-        l0 = (A0 * gxp)[:, None, :] + (B0 * gyp + C0)[:, :, None]           # los planos son lineales: suma de un término por columna y otro por fila
-        l1 = (A1 * gxp)[:, None, :] + (B1 * gyp + C1)[:, :, None]
-        l2 = 1.0 - l0 - l1
-        e = -1e-6
+        X0, Y0 = x0[t], y0[t]
+        gx = np.arange(mw, dtype=f32) + f32(0.5)                            # centros de píxel relativos a la esquina del recuadro (valores pequeños: float32 basta)
+        gy = np.arange(mh, dtype=f32) + f32(0.5)
+        A0, B0, C0, A1, B1, C1, ZA, ZB, ZC = (c[t] for c in coef)
+        C0 = C0 + A0 * X0 + B0 * Y0                                         # se pasa el origen a la esquina del recuadro en float64 antes de bajar a float32
+        C1 = C1 + A1 * X0 + B1 * Y0
+        ZC = ZC + ZA * X0 + ZB * Y0
+        A0, B0, C0, A1, B1, C1, ZA, ZB, ZC = (c[:, None].astype(f32) for c in (A0, B0, C0, A1, B1, C1, ZA, ZB, ZC))
+        l0 = (A0 * gx)[:, None, :] + (B0 * gy + C0)[:, :, None]             # los planos son lineales: suma de un término por columna y otro por fila
+        l1 = (A1 * gx)[:, None, :] + (B1 * gy + C1)[:, :, None]
+        l2 = f32(1.0) - l0 - l1
+        e = f32(-1e-5)
         inside = (l0 >= e) & (l1 >= e) & (l2 >= e)
         inside &= (np.arange(mw)[None, None, :] < bw[i:j][:, None, None]) & (np.arange(mh)[None, :, None] < bh[i:j][:, None, None])
         ti, yi, xi = np.nonzero(inside)
-        z = (ZA * gxp)[ti, xi] + (ZB * gyp + ZC)[ti, yi]
-        gy = (y0[t][:, None] + np.arange(mh)[None, :])[:, :, None]
-        gx = (x0[t][:, None] + np.arange(mw)[None, :])[:, None, :]
-        yield (gy[ti, yi, 0] * width + gx[ti, 0, xi]), z, t[ti]
+        z = (ZA * gx)[ti, xi] + (ZB * gy + ZC)[ti, yi]
+        yield ((Y0[ti] + yi) * width + (X0[ti] + xi)), z, t[ti]
         i = j
 
 
@@ -75,14 +79,12 @@ def visibility(P, Z, width, height, abort=None):
     for pix, z, tri in fragments(P, Z, width, height):
         if abort is not None and abort():
             break
-        o = np.lexsort((z, pix))
-        pix, z, tri = pix[o], z[o], tri[o]
-        last = np.ones(len(pix), bool)
-        last[:-1] = pix[1:] != pix[:-1]
-        pix, z, tri = pix[last], z[last], tri[last]
         better = z > zbuf[pix]
-        zbuf[pix[better]] = z[better]
-        idbuf[pix[better]] = tri[better]
+        pix, z, tri = pix[better], z[better], tri[better]
+        o = np.argsort(z, kind="stable")                  # en orden creciente de profundidad: al repetirse un píxel gana el último (el más cercano)
+        pix, z, tri = pix[o], z[o], tri[o]
+        zbuf[pix] = z
+        idbuf[pix] = tri
     return zbuf, idbuf
 
 

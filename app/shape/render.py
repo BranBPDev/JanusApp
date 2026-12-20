@@ -27,6 +27,7 @@ class Scene:
         self.base_color = self._face_colors()
         self.face_alpha = self._face_alphas()
         self.face_uv = self._face_uvs()
+        self.flat_uv = self.face_uv is not None and bool(np.all(np.ptp(self.face_uv, axis=1) < 1e-6))      # un color por cara (texturas de zonas): no hace falta interpolar UV ni muestrear por píxel
         self.spread = self._spread()
         poses = [None] + [clip_frames(self.model.skeleton, k, c.seconds * i / 8) for k, c in (self.model.skeleton.clips if self.model.rigged else {}).items() for i in range(9)]
         all_v = np.concatenate([self.posed(t, pose)[0] for t in (0.0, 1.0) for pose in poses])  # encuadre válido cerrado, abierto y en cada animación
@@ -188,7 +189,7 @@ class Scene:
         pix = np.nonzero(idbuf >= 0)[0]
         if len(pix):
             tri = opaque[idbuf[pix]]
-            col, _ = shade(P, tri, pix, W, Nf, self.face_uv, self.base_color, self.tex, _LIGHT)
+            col, _ = shade(P, tri, pix, W, Nf, None if self.flat_uv else self.face_uv, self.base_color, self.tex, _LIGHT)
             color[pix], cover[pix] = col, 1.0
         if len(glass):                                                     # cristal: capas de atrás adelante, mezcladas encima de lo opaco
             fp, fz, ft = [], [], []
