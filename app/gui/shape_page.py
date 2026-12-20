@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.gui.ai_chat import ChatPanel
+from app.gui.pose_editor import PoseEditor
 from app.gui.viewer import MeshViewer
 from app.managers.shape_manager import PreviewWorker, ShapeWorker
 from app.shape.storage.project import load_project_source
@@ -88,9 +89,22 @@ class ShapePage(QWidget):
         self.bones_box = QCheckBox("Ver huesos")
         self.bones_box.toggled.connect(self.viewer.set_bones)
         rrow.addWidget(self.bones_box)
+        self.edit_btn = QPushButton("Editar poses", objectName="Seg", checkable=True)
+        self.edit_btn.toggled.connect(self._toggle_editor)
+        rrow.addWidget(self.edit_btn)
         rrow.addStretch()
         self.rig_row.hide()
         right.addWidget(self.rig_row)
+
+        self.pose_editor = PoseEditor()        # editor de poses y animaciones (oculto hasta pulsar "Editar poses")
+        self.pose_editor.hide()
+        self.pose_editor.pose_changed.connect(self.viewer.set_edit_pose)
+        self.pose_editor.bone_selected.connect(self.viewer.set_selected)
+        self.pose_editor.clip_saved.connect(self._clip_saved)
+        self.pose_editor.closed.connect(lambda: self.edit_btn.setChecked(False))
+        self.viewer.bone_picked.connect(self.pose_editor.select_bone)
+        self.viewer.bone_dragged.connect(self.pose_editor.drag_bone)
+        right.addWidget(self.pose_editor)
 
         bar = QHBoxLayout()
         self.lod_group = QButtonGroup(self)
@@ -120,6 +134,24 @@ class ShapePage(QWidget):
         right.addWidget(self.info)
         right.addWidget(self.warn)
         root.addLayout(right, 1)
+
+    def _toggle_editor(self, on):
+        if on:
+            self.animate_box.setChecked(False)
+            self.pose_editor.open_editor()
+        else:
+            self.pose_editor.close_editor() if self.pose_editor.isVisible() else None
+            self.viewer.set_edit_pose(None, None)
+            self.viewer.set_selected(-1)
+
+    def _clip_saved(self, name):
+        clips = list(self.result.lods[0].skeleton.clips)
+        self.clip_box.blockSignals(True)
+        self.clip_box.clear()
+        self.clip_box.addItems(clips)
+        self.clip_box.setCurrentText(name)
+        self.clip_box.blockSignals(False)
+        self.clip_box.setVisible(True)
 
     def showEvent(self, e):
         super().showEvent(e)
@@ -167,6 +199,7 @@ class ShapePage(QWidget):
         self.open_row.hide()
         self.rig_row.hide()
         self.animate_box.setChecked(False)
+        self.edit_btn.setChecked(False)
         self.open_slider.setValue(0)
         self.open_btn.setEnabled(False)
         self.info.clear()
@@ -274,6 +307,8 @@ class ShapePage(QWidget):
         self.open_label.setText("Separación" if lod0.separable else "Apertura")
         self.open_row.setVisible(lod0.openable or lod0.separable)
         self.rig_row.setVisible(result.lods[0].rigged)
+        self.edit_btn.setChecked(False)
+        self.pose_editor.set_target(result.lods[0].skeleton if result.lods[0].rigged else None, root)
         clips = list(result.lods[0].skeleton.clips) if result.lods[0].rigged else []
         self.clip_box.clear()
         self.clip_box.addItems(clips)

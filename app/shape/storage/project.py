@@ -44,7 +44,8 @@ def save_shape(name: str, result: ShapeResult, source_text: str = None, tipo: st
         (root / SOURCE).write_text(source_text, encoding="utf-8")
 
     for old in shape_dir.iterdir():
-        old.unlink()
+        if not old.name.endswith(".poses.json"):          # las claves del editor de poses se conservan
+            old.unlink()
     write_glb_levels = lambda item: write_glb(shape_dir / f"lod{item[0]}.glb", item[1], name)
     parallel_map(write_glb_levels, enumerate(result.lods))          # los LOD son independientes: se escriben a la vez
     if result.lods[0].skeleton is not None and result.lods[0].skeleton.clips:
