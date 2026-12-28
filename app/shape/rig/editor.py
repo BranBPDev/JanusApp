@@ -45,6 +45,19 @@ class Take:
         ts = [k for k in self.times() if (k > t + 1e-3 if direction > 0 else k < t - 1e-3)]
         return (ts[0] if direction > 0 else ts[-1]) if ts else None
 
+    def move_key(self, old, new):
+        """Mueve la clave de 'old' a 'new' (si ya había otra en 'new', se sustituye)."""
+        k = self.nearest(old)
+        if k is None:
+            return None
+        v = self.keys.pop(k)
+        new = round(min(max(float(new), 0.0), self.seconds), 4)
+        j = self.nearest(new)
+        if j is not None:
+            del self.keys[j]
+        self.keys[new] = v
+        return new
+
     def set_seconds(self, seconds):
         seconds = max(0.1, float(seconds))
         self.keys = {round(min(k * seconds / self.seconds, seconds), 4): v for k, v in self.keys.items()}   # las claves conservan su posición relativa
@@ -127,3 +140,27 @@ class Take:
                         pos[b] = Clip._lerp(tr["pos"], t)
             take.set_key(t, rot, pos)
         return take
+
+
+def mirror_map(rest, tol=0.06):
+    """Para cada hueso, el hueso simétrico (misma altura y fondo, x opuesta) o él mismo si está en el centro; None si no tiene pareja."""
+    rest = np.asarray(rest, np.float64)
+    span = max(float(np.ptp(rest, axis=0).max()), 1e-9)
+    centre = float(rest[0, 0])
+    out = []
+    for i, p in enumerate(rest):
+        target = np.array([2 * centre - p[0], p[1], p[2]])
+        d = np.linalg.norm(rest - target, axis=1)
+        j = int(np.argmin(d))
+        out.append(j if d[j] < tol * span else None)
+    return out
+
+
+def mirror_pose(rot, pos, mapping):
+    """Pose espejada izquierda<->derecha (giros Y y Z y desplazamiento X cambian de signo)."""
+    r, p = np.zeros_like(rot), np.zeros_like(pos)
+    for i, j in enumerate(mapping):
+        src = j if j is not None else i
+        r[i] = rot[src] * [1, -1, -1]
+        p[i] = pos[src] * [-1, 1, 1]
+    return r, p
