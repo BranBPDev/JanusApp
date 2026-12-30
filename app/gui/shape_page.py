@@ -103,7 +103,10 @@ class ShapePage(QWidget):
         self.pose_editor.clip_saved.connect(self._clip_saved)
         self.pose_editor.closed.connect(lambda: self.edit_btn.setChecked(False))
         self.viewer.bone_picked.connect(self.pose_editor.select_bone)
-        self.viewer.bone_dragged.connect(self.pose_editor.drag_bone)
+        self.viewer.gizmo_grabbed.connect(self.pose_editor.grab)
+        self.viewer.gizmo_moved.connect(self.pose_editor.moved)
+        self.viewer.gizmo_released.connect(self.pose_editor.released)
+        self.viewer.key_pressed.connect(self.pose_editor.on_key)
         right.addWidget(self.pose_editor)
 
         bar = QHBoxLayout()
